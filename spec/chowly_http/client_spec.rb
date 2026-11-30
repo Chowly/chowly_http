@@ -475,6 +475,16 @@ describe ChowlyHttp::Client do
           expect(started).to eq(['GET "https://fail/404?key=%5BREDACTED%5D&page=2"', 'GET "https://fail/404?page=2&q=a+b"'])
         end
 
+        # Faraday::TimeoutError is a ServerError with no response. chowly-api reads the adapter's
+        # "Timeout was reached" (Deliveries::DispatchFailure, Orders::PosError), so a timeout keeps it.
+        it "keeps a timeout's own message, which carries no URL", :aggregate_failures do
+          stub_request(:get, %r{https://slow/}).to_timeout
+          err = error_from('https://slow/path?key=url-leak-secret')
+          expect(err).to be_a(ChowlyHttp::Errors::ResponseCodeError)
+          expect(err.message).to start_with('Timeout was reached')
+          expect(err.message).not_to include('url-leak-secret')
+        end
+
         it 'redacts it on an unmapped 5xx too (ServerError path)' do
           err = error_from('https://fail/520?key=url-leak-secret')
           expect(err.response.inspect).not_to include('url-leak-secret')

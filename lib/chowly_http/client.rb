@@ -372,11 +372,18 @@ module ChowlyHttp
       # message never holds the URL and stays one string per status for error
       # grouping, whichever Faraday version is installed.
       #
+      # An error with no status keeps its own message. Faraday::TimeoutError is
+      # a ServerError with no response, so a timeout lands here, and its message
+      # is the adapter's text ("Timeout was reached"), never the URL. chowly-api
+      # matches that text to classify Nash dispatch and POS timeouts.
+      #
       # @param [Faraday::Error] error
       #
       # @return [String]
       #
       def status_error_message(error)
+        return error.message if error.response_status.nil?
+
         "the server responded with status #{error.response_status}"
       end
 
