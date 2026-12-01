@@ -337,11 +337,34 @@ module ChowlyHttp
       end
 
       #
+      # redact_body - Return the request body with the value of every sensitive
+      # top-level key replaced by REDACTED. #get sends its params as a JSON body,
+      # so a `params: { key: ... }` credential rides in the error's request body.
+      # A Hash comes back as a Hash and a JSON object string as a JSON string;
+      # anything else (form bodies, arrays, non-JSON text) is returned untouched.
+      #
+      # @param [Hash, String, nil] body
+      #
+      # @return [Hash, String, nil]
+      #
+      def redact_body(body)
+        return redact_params(body) if body.is_a?(Hash)
+        return body unless body.is_a?(String) && body.start_with?('{')
+
+        parsed = JSON.parse(body)
+        return body unless parsed.is_a?(Hash) && parsed.keys.any? { |name| sensitive_name?(name) }
+
+        redact_params(parsed).to_json
+      rescue JSON::ParserError
+        body
+      end
+
+      #
       # redact_error_response - Faraday's ClientError/ServerError payload carries
       # both the response headers and the original request headers, so a consumer
       # that ships the raised error to Sentry or logs e.inspect would leak the
       # credentials this class otherwise redacts. Scrub both header sets, and
-      # sensitive query params in the request's url and params, before the
+      # sensitive query params in the request's url, params and body, before the
       # error leaves the client, without disturbing status/body or the
       # headers' case-insensitive lookup (see redact_headers).
       #
@@ -359,6 +382,7 @@ module ChowlyHttp
           request = response[:request].merge(headers: redact_headers(response[:request][:headers]))
           request[:url] = redact_url(request[:url]) if request.key?(:url)
           request[:params] = redact_params(request[:params]) if request.key?(:params)
+          request[:body] = redact_body(request[:body]) if request.key?(:body)
           redacted[:request] = request
         end
         redacted

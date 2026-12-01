@@ -106,13 +106,17 @@ module ChowlyHttp
 
     EXCEPTIONS_MAP = {}
 
+    # Raised with no cause. Client#request calls this inside `rescue Faraday::...`, so Ruby would
+    # otherwise make faraday's own error the cause, and from faraday 2.14 that error's message ends
+    # "for <METHOD> <url>", query included. Error reporters (AppSignal) send causes with their
+    # messages, so the cause would carry any credential the URL does (chowly-api#3636).
     def self.raise_error(err)
       code        = err.status
       error_class = Exceptions::EXCEPTIONS_MAP[code]
       if error_class.present?
-        raise error_class, err
+        raise error_class, err, cause: nil
       else
-        raise err
+        raise err, cause: nil
       end
     end
 

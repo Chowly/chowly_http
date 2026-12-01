@@ -485,6 +485,44 @@ describe ChowlyHttp::Client do
           expect(err.message).not_to include('url-leak-secret')
         end
 
+        # Raised inside `rescue Faraday::...`, the error would otherwise take faraday's own error as its
+        # cause, whose message carries the full URL from faraday 2.14, and AppSignal reports causes.
+        it 'raises a 4xx with no cause (ClientError path)', :aggregate_failures do
+          err = error_from('https://fail/404?key=url-leak-secret')
+          expect(err).to be_a(ChowlyHttp::NotFound)
+          expect(err.cause).to be_nil
+        end
+
+        it 'raises a mapped 5xx with no cause' do
+          expect(error_from('https://fail/503?key=url-leak-secret').cause).to be_nil
+        end
+
+        it 'raises an unmapped 5xx with no cause (ServerError path)' do
+          expect(error_from('https://fail/520?key=url-leak-secret').cause).to be_nil
+        end
+
+        it 'raises a timeout with no cause' do
+          stub_request(:get, %r{https://slow/}).to_timeout
+          expect(error_from('https://slow/path?key=url-leak-secret').cause).to be_nil
+        end
+
+        it 'raises a connection failure with no cause' do
+          stub_request(:get, %r{https://refused/}).to_raise(Faraday::ConnectionFailed.new('Failed to connect'))
+          expect(error_from('https://refused/path?key=url-leak-secret').cause).to be_nil
+        end
+
+        # #get sends its params as a JSON body, so a params credential rides in the error's request body.
+        it "redacts a sensitive key in the raised error's request body", :aggregate_failures do
+          err = begin
+            subject.get(url: 'https://fail/404', params: { key: 'body-leak-secret', page: 2 })
+            nil
+          rescue ChowlyHttp::Errors::ResponseCodeError => e
+            e
+          end
+          expect(err.response.inspect).not_to include('body-leak-secret')
+          expect(JSON.parse(err.response[:request][:body])).to eq('key' => '[REDACTED]', 'page' => 2)
+        end
+
         it 'redacts it on an unmapped 5xx too (ServerError path)' do
           err = error_from('https://fail/520?key=url-leak-secret')
           expect(err.response.inspect).not_to include('url-leak-secret')
