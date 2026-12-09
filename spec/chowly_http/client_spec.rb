@@ -511,6 +511,63 @@ describe ChowlyHttp::Client do
           expect(error_from('https://refused/path?key=url-leak-secret').cause).to be_nil
         end
 
+        # Chowly/chowly_http#6: a connection failure is its own class, still shaped like the old fake 407.
+        describe 'a connection failure' do
+          def failure_from(message)
+            stub_request(:get, %r{https://refused/}).to_raise(Faraday::ConnectionFailed.new(message))
+            error_from('https://refused/path?code=url-leak-secret')
+          end
+
+          it 'raises ChowlyHttp::ConnectionFailed, still a 407 ProxyAuthenticationRequired with no body', :aggregate_failures do
+            err = failure_from("Couldn't connect to server")
+            expect(err).to be_a(ChowlyHttp::ConnectionFailed)
+            expect(err).to be_a(ChowlyHttp::ProxyAuthenticationRequired)
+            expect(err).to be_a(ChowlyHttp::Errors::ResponseCodeError)
+            expect(err.status).to eq 407
+            expect(err.response).to eq(status: 407)
+            expect(err.response).not_to have_key(:body)
+          end
+
+          it 'names the failure in its message', :aggregate_failures do
+            err = failure_from("Couldn't connect to server")
+            expect(err.message).to eq("Faraday::ConnectionFailed: Couldn't connect to server")
+          end
+
+          it 'keeps a trailing "for <METHOD> <url>" and any URL out of its message', :aggregate_failures do
+            err = failure_from('Connection reset by peer for POST https://example.test/x?code=url-leak-secret')
+            expect(err.message).to eq('Faraday::ConnectionFailed: Connection reset by peer')
+
+            err = failure_from('Failed to open https://example.test/x?code=url-leak-secret (refused)')
+            expect(err.message).to eq('Faraday::ConnectionFailed: Failed to open [URL] (refused)')
+            expect(err.message).not_to include('url-leak-secret')
+          end
+
+          it 'falls back to the failure name when the reason is blank or only the request', :aggregate_failures do
+            expect(failure_from('').message).to eq('Faraday::ConnectionFailed')
+            expect(failure_from('for GET https://example.test/x?code=url-leak-secret').message).to eq('Faraday::ConnectionFailed')
+          end
+
+          it 'logs COMPLETED as a connection failure, not a 407', :aggregate_failures do
+            failure_from("Couldn't connect to server")
+            completed = log_entries.select { |e| (e[:tags] || []).include?('COMPLETED') }.map { |e| e[:message] }
+            expect(completed.size).to eq 1
+            expect(completed.first).to start_with('Connection failed in ')
+            expect(completed.first).not_to include('407')
+          end
+
+          it 'leaves a real proxy 407 (a response with a body) as a plain ProxyAuthenticationRequired', :aggregate_failures do
+            err = error_from('https://fail/407')
+            expect(err).to be_a(ChowlyHttp::ProxyAuthenticationRequired)
+            expect(err).not_to be_a(ChowlyHttp::ConnectionFailed)
+            expect(err.body).to eq 'Error 407'
+          end
+
+          it 'leaves a timeout as a timeout' do
+            stub_request(:get, %r{https://slow/}).to_timeout
+            expect(error_from('https://slow/path')).not_to be_a(ChowlyHttp::ConnectionFailed)
+          end
+        end
+
         # #get sends its params as a JSON body, so a params credential rides in the error's request body.
         it "redacts a sensitive key in the raised error's request body", :aggregate_failures do
           err = begin

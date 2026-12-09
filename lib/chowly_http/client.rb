@@ -112,12 +112,10 @@ module ChowlyHttp
         resp_err.response = redact_error_response(e.response)
         ChowlyHttp::Exceptions.raise_error(resp_err)
       rescue Faraday::ConnectionFailed => e
-        resp_err          = ChowlyHttp::Errors::ResponseCodeError.new(e.message)
-        resp_err.response = { status: 407 }
+        logger.info(tags: ["ExtReqID=#{external_request_id}", 'COMPLETED'], message: "Connection failed in #{Time.now - external_request_start_time}ms")
 
-        logger.info(tags: ["ExtReqID=#{external_request_id}", 'COMPLETED'], message: "407 Proxy Authentication Required in #{Time.now - external_request_start_time}ms")
-
-        ChowlyHttp::Exceptions.raise_error(resp_err)
+        # cause: nil for the same reason as Exceptions.raise_error (chowly-api#3636).
+        raise ChowlyHttp::ConnectionFailed.from(e), cause: nil
       rescue Faraday::TimeoutError => e
         logger.info(tags: ["ExtReqID=#{external_request_id}", 'COMPLETED'], message: "Request Timed out after #{Time.now - external_request_start_time}ms")
         raise ChowlyHttp::Errors::TimeoutError, 'Connection Timed Out.'
