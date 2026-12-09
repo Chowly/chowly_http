@@ -12,6 +12,7 @@ require 'chowly_http/client'
 require 'chowly_http/errors/response_code_error'
 require 'chowly_http/errors/exceptions'
 require 'chowly_http/errors/timeout_error'
+require 'chowly_http/errors/connection_failed'
 
 
 
